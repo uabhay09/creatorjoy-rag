@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+python-dotenv
+google-genai
+qdrant-client
+langgraph
+youtube-transcript-api
+yt-dlp
+faster-whisper
+apify-client
+httpx
+pytest

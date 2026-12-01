@@ -1,0 +1,12 @@
+Backend/.env
+Backend/venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
+.DS_Store
+*.mp3
+*.mp4
+*.wav
