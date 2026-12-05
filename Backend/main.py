@@ -1,18 +1,21 @@
 import json
 import logging
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from config import settings
 from services import agent, llm, memory, vector_store
+from services.errors import friendly_error
 from services.ingestion import ingest_url
+from services.ratelimit import chat_limiter, client_key, ingest_limiter
 from services.utils import detect_platform
 
 logging.basicConfig(
@@ -42,6 +45,19 @@ app.add_middleware(
     allow_headers=['*'],
 )
 
+@app.middleware('http')
+async def log_requests(request: Request, call_next):
+    started = time.time()
+    response = await call_next(request)
+    elapsed_ms = (time.time() - started) * 1000
+    log.info('%s %s -> %s (%.0f ms)', request.method, request.url.path, response.status_code, elapsed_ms)
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    log.exception('Unhandled error on %s', request.url.path)
+    return JSONResponse(status_code=500, content={'detail': 'Internal server error'})
 
 # ---------------------------------------------------------------- models
 
@@ -80,12 +96,15 @@ def run_ingest_job(job_id: str, url: str) -> None:
         _update_job(job_id, status='done', message='Done', result=result)
     except Exception as e:
         log.exception('Ingestion failed for %s', url)
-        _update_job(job_id, status='error', message='Ingestion failed', error=str(e)[:300])
-
+        _update_job(job_id, status='error', message='Ingestion failed', error=friendly_error(e))
 
 @app.post('/api/ingest')
-def start_ingest(req: IngestRequest, background: BackgroundTasks):
+def start_ingest(req: IngestRequest, request: Request, background: BackgroundTasks):
+    ingest_limiter.check(client_key(request))
+
     url = req.url.strip()
+    if not url.lower().startswith(('http://', 'https://')):
+        raise HTTPException(status_code=400, detail='Please paste a full link starting with https://')
     try:
         detect_platform(url)
     except ValueError as e:
@@ -96,7 +115,6 @@ def start_ingest(req: IngestRequest, background: BackgroundTasks):
         jobs[job_id] = {'job_id': job_id, 'status': 'queued', 'message': 'Queued', 'url': url}
     background.add_task(run_ingest_job, job_id, url)
     return {'job_id': job_id}
-
 
 @app.get('/api/ingest/{job_id}')
 def ingest_status(job_id: str):
@@ -136,8 +154,10 @@ def sse(event: dict) -> str:
 
 
 @app.post('/api/chat')
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
+    chat_limiter.check(client_key(request))
     question = req.question.strip()
+    # ... the rest of the function is unchanged
     if not question:
         raise HTTPException(status_code=400, detail='Question is empty')
     if len(question) > settings.max_question_chars:

@@ -2,6 +2,7 @@ import glob
 import logging
 import os
 import tempfile
+import threading
 
 import httpx
 import yt_dlp
@@ -12,6 +13,7 @@ from config import settings
 log = logging.getLogger(__name__)
 
 _model = None
+_transcribe_slot = threading.Semaphore(1)   # only one transcription at a time
 
 
 def get_model() -> WhisperModel:
@@ -56,26 +58,28 @@ def download_direct(media_url: str, out_dir: str) -> str:
 
 
 def transcribe_url(page_url: str, direct_media_url: str = '') -> list[dict]:
-    with tempfile.TemporaryDirectory() as tmp:
-        media_path = None
+    # Other ingestion jobs wait here until the running transcription finishes.
+    with _transcribe_slot:
+        with tempfile.TemporaryDirectory() as tmp:
+            media_path = None
 
-        if direct_media_url:
-            try:
-                media_path = download_direct(direct_media_url, tmp)
-                log.info('Downloaded media directly')
-            except Exception as e:
-                log.warning('Direct media download failed (%s); falling back to yt-dlp', e)
+            if direct_media_url:
+                try:
+                    media_path = download_direct(direct_media_url, tmp)
+                    log.info('Downloaded media directly')
+                except Exception as e:
+                    log.warning('Direct media download failed (%s); falling back to yt-dlp', e)
 
-        if media_path is None:
-            media_path = download_audio_with_ytdlp(page_url, tmp)
-            log.info('Downloaded audio with yt-dlp')
+            if media_path is None:
+                media_path = download_audio_with_ytdlp(page_url, tmp)
+                log.info('Downloaded audio with yt-dlp')
 
-        segments, info = get_model().transcribe(media_path, beam_size=1, vad_filter=True)
-        log.info('Detected language %s (p=%.2f)', info.language, info.language_probability)
+            segments, info = get_model().transcribe(media_path, beam_size=1, vad_filter=True)
+            log.info('Detected language %s (p=%.2f)', info.language, info.language_probability)
 
-        result = []
-        for seg in segments:
-            text = seg.text.strip()
-            if text:
-                result.append({'start': float(seg.start), 'text': text})
-        return result
+            result = []
+            for seg in segments:
+                text = seg.text.strip()
+                if text:
+                    result.append({'start': float(seg.start), 'text': text})
+            return result
