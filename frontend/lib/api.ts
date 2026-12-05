@@ -84,3 +84,68 @@ export async function deleteVideo(videoId: string): Promise<void> {
   const res = await fetch(`${API_URL}/api/videos/${videoId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(await errorMessage(res));
 }
+export type Source = {
+  label: string;
+  type: 'metadata' | 'transcript';
+  video_id: string;
+  title: string;
+  platform: string;
+  snippet: string;
+  timestamp?: string;
+  link: string;
+};
+
+export type ChatEvent =
+  | { type: 'meta'; standalone_question: string }
+  | { type: 'token'; text: string }
+  | { type: 'sources'; sources: Source[]; grounded: boolean }
+  | { type: 'done' }
+  | { type: 'error'; message: string };
+
+export async function* streamChat(params: {
+  sessionId: string;
+  question: string;
+  videoIds: string[];
+}): AsyncGenerator<ChatEvent> {
+  const res = await fetch(`${API_URL}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      session_id: params.sessionId,
+      question: params.question,
+      video_ids: params.videoIds.length > 0 ? params.videoIds : null,
+    }),
+  });
+  if (!res.ok || !res.body) throw new Error(await errorMessage(res));
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary !== -1) {
+      const raw = buffer.slice(0, boundary).trim();
+      buffer = buffer.slice(boundary + 2);
+
+      if (raw.startsWith('data:')) {
+        let event: ChatEvent | null = null;
+        try {
+          event = JSON.parse(raw.slice(5).trim()) as ChatEvent;
+        } catch {
+          event = null; // ignore a malformed event
+        }
+        if (event) yield event;
+      }
+      boundary = buffer.indexOf('\n\n');
+    }
+  }
+}
+
+export async function clearChat(sessionId: string): Promise<void> {
+  await fetch(`${API_URL}/api/chat/${sessionId}`, { method: 'DELETE' });
+}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import IngestForm from '@/components/IngestForm';
 import VideoList from '@/components/VideoList';
+import ChatWindow from '@/components/ChatWindow';
 import { deleteVideo, listVideos, type Video } from '@/lib/api';
 
 export default function Home() {
@@ -72,8 +73,8 @@ export default function Home() {
           </section>
         </aside>
 
-        <section className="flex min-h-[60vh] flex-1 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-sm text-slate-500">
-          The chat panel arrives on day 13.
+               <section className="flex-1 rounded-xl border border-slate-200 bg-white">
+          <ChatWindow selectedVideoIds={selected} hasVideos={videos.length > 0} />
         </section>
       </main>
     </div>
